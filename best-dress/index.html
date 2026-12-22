@@ -120,10 +120,25 @@ if (!voterId){ voterId = (crypto.randomUUID ? crypto.randomUUID() : 'v' + Date.n
 
 let cfg = null, sel = null, busy = false, pollT = null;
 
-async function call(url, opt){
+// Google limits how many requests run at once; when 100 people scan together a few get turned away.
+// Retry those quietly (with random spacing so they don't all come back together). Voting is safe to
+// retry: the server records one vote per phone, and a retry that finds the vote already in counts as done.
+let retried = false;
+async function call1(url, opt){
   const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 25000);
   try { const r = await fetch(url, {...opt, signal:ctl.signal, cache:'no-store', redirect:'follow'}); return await r.json(); }
   finally { clearTimeout(to); }
+}
+async function call(url, opt){
+  retried = false;
+  for (let i = 0; ; i++){
+    let r = null, err = null;
+    try { r = await call1(url, opt); } catch(e){ err = e; }
+    if (r && r.error !== 'busy') return r;
+    if (i >= 5){ if (r) return r; throw err; }
+    retried = true;
+    await new Promise(ok => setTimeout(ok, 800 * (i + 1) + Math.random() * 1500));
+  }
 }
 const getConfig = () => call(API + (API.includes('?') ? '&' : '?') + 'a=config&t=' + Date.now(), {});
 const postVote = body => call(API, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:JSON.stringify(body) });
@@ -190,7 +205,7 @@ $('#voteBtn').addEventListener('click', async () => {
   if (r.ok){ localStorage.setItem(votedKey(), sel); thanks(c, false); celebrate(); return; }
   const msg = { closed:'Voting has closed.', already:'This phone has already voted.', already_staff:'This Staff ID has already voted.',
     staff_required:'Please enter your Staff ID.', staff_unknown:'Staff ID not found — please check.', busy:'Busy — please try again.', bad_candidate:'Please choose again.' }[r.error] || 'Something went wrong — please try again.';
-  if (r.error === 'already'){ localStorage.setItem(votedKey(), sel); thanks(null, true); return; }
+  if (r.error === 'already'){ localStorage.setItem(votedKey(), sel); if (retried){ thanks(c, false); celebrate(); } else thanks(null, true); return; }
   if (r.error === 'closed'){ load(); }
   if (r.error === 'bad_candidate'){ sel = null; load(); }
   toast(msg);

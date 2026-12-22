@@ -216,31 +216,58 @@ $('#openBtn').onclick = async () => { const r = await admin('open', { open:true 
 $('#closeBtn').onclick = () => confirmBox('Close voting?', 'Staff will no longer be able to vote.', 'Close', async () => { const r = await admin('open', { open:false }); r.ok ? (apply(r), toast('Voting closed')) : toast(err(r)); });
 $('#reqStaff').onchange = async e => { const r = await admin('requireStaff', { value:e.target.checked }); r.ok ? (apply(r), toast('Saved')) : (toast(err(r)), e.target.checked = !e.target.checked); };
 
-// photo → 300×400 JPEG that fits in one Sheet cell
-async function toJpeg(file){
+// photo → small JPEG (max 360×480) that fits in one Sheet cell
+let lastDiag = '', photoBusy = false;
+async function decode(file){
+  if (window.createImageBitmap){ try { return await createImageBitmap(file, { imageOrientation:'from-image' }); } catch(e){} }
   const url = URL.createObjectURL(file);
-  try {
-    const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
-    const W = 360, H = 480, c = document.createElement('canvas'); c.width = W; c.height = H;
-    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0,0,W,H);
-    const s = Math.max(W / img.naturalWidth, H / img.naturalHeight), w = img.naturalWidth * s, h = img.naturalHeight * s;
-    g.drawImage(img, (W - w) / 2, (H - h) / 2.6, w, h); // bias slightly up: faces
-    for (let q = .82; q >= .3; q -= .08){ const d = c.toDataURL('image/jpeg', q); if (d.length < 47000) return d; }
-    const c2 = document.createElement('canvas'); c2.width = 240; c2.height = 320; c2.getContext('2d').drawImage(c, 0, 0, 240, 320);
-    return c2.toDataURL('image/jpeg', .6);
-  } finally { URL.revokeObjectURL(url); }
+  const i = await new Promise((ok, no) => { const x = new Image(); x.onload = () => ok(x); x.onerror = () => no(new Error('this phone cannot open that photo format')); x.src = url; });
+  if (i.decode){ try { await i.decode(); } catch(e){} }
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  return i;
+}
+function encode(src, sw, sh){
+  for (const [W, H] of [[360,480],[300,400],[240,320],[180,240]]){
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+    const s = Math.max(W / sw, H / sh), w = sw * s, h = sh * s;
+    g.drawImage(src, (W - w) / 2, (H - h) / 2.6, w, h); // bias slightly up: faces
+    for (let q = .82; q >= .3; q -= .08){
+      const d = c.toDataURL('image/jpeg', q);
+      if (d.indexOf('data:image/jpeg;base64,') !== 0) throw new Error('browser made ' + d.slice(5, 20) + ' instead of JPEG');
+      if (d.length < 45000) return d;
+    }
+  }
+  throw new Error('photo still too large after shrinking');
+}
+async function toJpeg(file){
+  const src = await decode(file);
+  const sw = src.naturalWidth || src.width, sh = src.naturalHeight || src.height;
+  if (!sw || !sh) throw new Error('photo has no size');
+  try { return encode(src, sw, sh); } finally { if (src.close) src.close(); }
 }
 $('#file').onchange = async e => {
   const f = e.target.files && e.target.files[0]; if (!f) return;
-  try { photo = await toJpeg(f); $('#pv').style.backgroundImage = `url("${photo}")`; $('#pv').textContent = ''; } catch(x){ photo = ''; toast('Could not read that photo'); }
-  $('#addBtn').disabled = !photo;
+  photo = ''; photoBusy = true; $('#addBtn').disabled = true; $('#pv').textContent = 'Processing…'; $('#pv').style.backgroundImage = '';
+  lastDiag = `${f.type || 'unknown type'}, ${(f.size / 1048576).toFixed(1)} MB`;
+  try {
+    photo = await toJpeg(f);
+    lastDiag += ` → ${photo.length} chars`;
+    $('#pv').style.backgroundImage = `url("${photo}")`; $('#pv').textContent = '';
+  } catch(x){
+    photo = ''; $('#pv').textContent = 'No photo';
+    toast('Could not use that photo: ' + (x && x.message || x) + ' (' + lastDiag + '). Try the camera instead of the gallery.');
+  }
+  photoBusy = false; $('#addBtn').disabled = !photo;
 };
 $('#addBtn').onclick = async () => {
+  if (photoBusy){ toast('Photo is still processing…'); return; }
+  if (!photo || photo.indexOf('data:image/jpeg;base64,') !== 0 || photo.length > 47000){ toast('Please take the photo again'); return; }
   const name = $('#name').value.trim(); if (!name){ toast('Please enter a name'); $('#name').focus(); return; }
   $('#addBtn').disabled = true; $('#addBtn').textContent = 'Uploading…';
   const r = await admin('add', { name, photo });
   $('#addBtn').textContent = 'Add nominee';
-  if (!r.ok){ $('#addBtn').disabled = false; toast(err(r)); return; }
+  if (!r.ok){ $('#addBtn').disabled = false; toast(err(r) + (r.error === 'bad_photo' ? ' (' + lastDiag + ')' : '')); return; }
   photo = ''; $('#name').value = ''; $('#file').value = ''; $('#pv').style.backgroundImage = ''; $('#pv').textContent = 'No photo';
   apply(r); toast('Nominee added ✓');
 };

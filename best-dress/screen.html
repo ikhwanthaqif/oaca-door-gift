@@ -203,7 +203,7 @@ canvas#cf{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-in
       <button type="button" class="btn" id="fsBtn">Fullscreen</button>
       <button type="button" class="btn" id="cancelBtn">Cancel</button>
     </div>
-    <div class="keys">Open this panel again: press <b>S</b>, or hold the top-left corner for 2 seconds. Saving restarts the countdown. <b>F</b> = fullscreen. <b>R</b> = reveal winner.<br>"Close voting now" only changes this screen: also close voting on the committee page.</div>
+    <div class="keys">Open this panel again: press <b>S</b>, or hold the top-left corner for 2 seconds. Saving restarts the countdown. <b>F</b> = fullscreen. <b>R</b> = reveal winner.<br>"Close voting now" and the reveal both close voting for everyone (committee key needed). Leave the countdown at 0 when the winner is announced later in the night.</div>
   </div>
 </div>
 
@@ -2561,7 +2561,18 @@ $('#saveBtn').addEventListener('click', () => {
   cfg.endsAt = min > 0 ? Date.now() + min*60000 : 0; cfg.closed = false;
   save(); renderQR(); renderText(); renderTimer(); closeSetup();
 });
-$('#closeNowBtn').addEventListener('click', () => { cfg.closed = true; save(); renderTimer(); closeSetup(); });
+async function adminOp(op, extra){
+  try { const res = await fetch(API, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:JSON.stringify({ a:'admin', key:cfg.key, op, ...extra }), cache:'no-store' }); return await res.json(); }
+  catch(e){ return null; }
+}
+$('#closeNowBtn').addEventListener('click', async () => {
+  cfg.key = $('#inKey').value.trim().toUpperCase() || cfg.key; save();
+  if (!cfg.key){ $('#err').textContent = 'Enter the committee key first, then press Close voting now.'; return; }
+  $('#err').textContent = 'Closing voting…';
+  const r = await adminOp('open', { open:false });
+  if (!r || !r.ok){ $('#err').textContent = r && r.error === 'key' ? 'Wrong committee key.' : 'Could not reach the voting system (internet?). Try again, or close voting on the committee page.'; return; }
+  cfg.closed = true; save(); renderTimer(); closeSetup();
+});
 $('#cancelBtn').addEventListener('click', closeSetup);
 const fs = () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(()=>{}); };
 $('#fsBtn').addEventListener('click', fs);
@@ -2606,8 +2617,9 @@ async function reveal(){
   if (!cfg.key){ openSetup(); $('#err').textContent = 'Enter the committee key first, then press Save & show.'; return; }
   const rv = $('#reveal'); rv.classList.remove('won'); $('#rvWin').innerHTML = ''; rv.classList.add('show');
   const t0 = Date.now(); drumroll(4200);
-  let r = null;
-  try { const res = await fetch(API, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:JSON.stringify({ a:'admin', key:cfg.key, op:'results' }), cache:'no-store' }); r = await res.json(); } catch(e){}
+  const c = await adminOp('open', { open:false }); // no more votes once the reveal starts
+  if (c && c.ok){ cfg.closed = true; save(); renderTimer(); }
+  const r = await adminOp('results');
   if (!r || !r.ok){ hideReveal(); openSetup(); $('#err').textContent = r && r.error === 'key' ? 'Wrong committee key.' : 'Could not get results (internet?).'; return; }
   const top = r.results.length ? r.results[0].votes : 0;
   const winners = top > 0 ? r.results.filter(x => x.votes === top) : [];

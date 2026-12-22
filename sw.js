@@ -17,7 +17,8 @@ self.addEventListener('activate', e => {
 // Cache first (works with no internet). Only same-origin GETs: the Google Sheet POST is never touched.
 self.addEventListener('fetch', e => {
   const req = e.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  const u = new URL(req.url);
+  if (req.method !== 'GET' || u.origin !== self.location.origin || u.pathname.includes('/best-dress/')) return; // Best Dress needs live data
   e.respondWith(
     caches.match(req, { ignoreSearch: true }).then(hit => hit || fetch(req).then(res => {
       if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }

@@ -1,5 +1,5 @@
 // OACA Door Gift — offline cache. Version changes on every build, so the iPad picks up updates.
-const CACHE = 'oaca-dg-20261222-f972400';
+const CACHE = 'oaca-dg-20261222-5bf8e8f';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
